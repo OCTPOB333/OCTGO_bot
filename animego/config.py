@@ -61,6 +61,40 @@ def _parse_time(value: str | None, default: time) -> time:
         ) from error
 
 
+def _parse_non_negative_int(value: str | None, name: str, default: int) -> int:
+    """«60» -> 60, пусто -> default, отрицательное/не число -> ConfigError."""
+    raw = (value or "").strip()
+    if not raw:
+        return default
+    try:
+        number = int(raw)
+    except ValueError as error:
+        raise ConfigError(f"Неверное значение {name}={raw!r}: ожидается целое число.") from error
+    if number < 0:
+        raise ConfigError(f"Неверное значение {name}={raw!r}: число не может быть отрицательным.")
+    return number
+
+
+def _parse_user_ids(value: str | None) -> frozenset[int]:
+    """«123, 456» -> frozenset({123, 456}). Пусто -> пустое множество (доступ всем)."""
+    raw = (value or "").strip()
+    if not raw:
+        return frozenset()
+    ids: set[int] = set()
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            ids.add(int(part))
+        except ValueError as error:
+            raise ConfigError(
+                f"Неверное значение ALLOWED_USER_IDS={raw!r}: ожидаются Telegram ID "
+                "через запятую, например 123456789,987654321."
+            ) from error
+    return frozenset(ids)
+
+
 @dataclass(frozen=True)
 class Settings:
     """Настройки Telegram-бота и ежедневного обновления."""
@@ -76,6 +110,15 @@ class Settings:
     timezone: str = "Europe/Moscow"
     # Папка с данными бота (база подписчиков на уведомления и т.п.).
     data_dir: Path = field(default_factory=lambda: BASE_DIR / "data")
+    # Доступ и ограничения нагрузки:
+    # пусто — бот открыт всем; заполнено — только этим Telegram ID.
+    allowed_user_ids: frozenset[int] = frozenset()
+    # Пауза между /anime и /excel для одного пользователя (0 — без паузы).
+    command_cooldown_seconds: int = 60
+    # Публичный режим: максимум разных пользователей (0 — без лимита).
+    max_users: int = 0
+    # Максимум подписчиков на ежедневные уведомления (0 — без лимита).
+    max_subscribers: int = 0
 
     @property
     def subscribers_db(self) -> Path:
@@ -123,4 +166,12 @@ def load_settings() -> Settings:
         daily_update_enabled=daily_enabled,
         daily_update_time=daily_time,
         timezone=timezone,
+        allowed_user_ids=_parse_user_ids(os.getenv("ALLOWED_USER_IDS")),
+        command_cooldown_seconds=_parse_non_negative_int(
+            os.getenv("COMMAND_COOLDOWN_SECONDS"), "COMMAND_COOLDOWN_SECONDS", 60
+        ),
+        max_users=_parse_non_negative_int(os.getenv("MAX_USERS"), "MAX_USERS", 0),
+        max_subscribers=_parse_non_negative_int(
+            os.getenv("MAX_SUBSCRIBERS"), "MAX_SUBSCRIBERS", 0
+        ),
     )

@@ -67,12 +67,19 @@ async def run_scheduled_update(
         subscribers.count(),
     )
 
-    chat_ids = subscribers.chat_ids()
-    if not chat_ids:
+    recipients = subscribers.subscribers()
+    if settings.allowed_user_ids:
+        # Если включён белый список, не шлём уведомления тем, кого из него убрали.
+        recipients = [
+            (user_id, chat_id)
+            for user_id, chat_id in recipients
+            if user_id in settings.allowed_user_ids
+        ]
+    if not recipients:
         return result
 
     chunks = texts.format_daily_update(result, settings.default_dubbing)
-    for chat_id in chat_ids:
+    for _, chat_id in recipients:
         try:
             for chunk in chunks:
                 await bot.send_message(chat_id, chunk, link_preview_options=NO_PREVIEW)

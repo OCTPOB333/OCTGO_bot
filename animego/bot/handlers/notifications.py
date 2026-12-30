@@ -13,6 +13,24 @@ from animego.subscribers import SubscriberStore
 router = Router(name="notifications")
 
 
+def _subscribe(
+    subscribers: SubscriberStore,
+    settings: Settings,
+    user_id: int,
+    chat_id: int,
+) -> bool:
+    """
+    Подписывает пользователя с учётом лимита MAX_SUBSCRIBERS.
+    True — подписка есть (была или только что включена), False — достигнут лимит.
+    """
+    if subscribers.is_subscribed(user_id):
+        return True
+    if settings.max_subscribers > 0 and subscribers.count() >= settings.max_subscribers:
+        return False
+    subscribers.subscribe(user_id, chat_id)
+    return True
+
+
 @router.message(Command("notifications"))
 @router.message(F.text == keyboards.BTN_NOTIFY)
 async def cmd_notifications(
@@ -35,7 +53,9 @@ async def cmd_subscribe(
     """Включает ежедневные уведомления для этого пользователя."""
     if message.from_user is None:
         return
-    subscribers.subscribe(message.from_user.id, message.chat.id)
+    if not _subscribe(subscribers, settings, message.from_user.id, message.chat.id):
+        await message.answer(texts.subscribers_limit_text(settings.max_subscribers))
+        return
     await message.answer(
         texts.notifications_text(True, settings),
         reply_markup=keyboards.notifications_inline(True),
@@ -66,7 +86,11 @@ async def cb_toggle_notifications(
         return
 
     if callback.data == "notify:on":
-        subscribers.subscribe(callback.from_user.id, callback.message.chat.id)
+        if not _subscribe(subscribers, settings, callback.from_user.id, callback.message.chat.id):
+            await callback.answer(
+                texts.subscribers_limit_text(settings.max_subscribers), show_alert=True
+            )
+            return
         subscribed = True
         answer = "Уведомления включены"
     else:

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 
 from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import FSInputFile, LinkPreviewOptions, Message
 
 from animego import updater
+from animego.access import AccessControl
 from animego.bot import keyboards, texts
 from animego.config import Settings
 
@@ -19,10 +21,30 @@ logger = logging.getLogger(__name__)
 NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
 
+async def _check_cooldown(message: Message, access: AccessControl) -> bool:
+    """
+    Проверяет паузу между /anime и /excel для этого пользователя.
+    Если пауза ещё идёт — отвечает, сколько подождать, и возвращает False.
+    """
+    if message.from_user is None:
+        return True
+    remaining = access.cooldown_remaining(message.from_user.id)
+    if remaining > 0:
+        await message.answer(texts.cooldown_text(math.ceil(remaining)))
+        return False
+    return True
+
+
 @router.message(Command("anime"))
 @router.message(F.text == keyboards.BTN_ANIME)
-async def cmd_anime(message: Message, settings: Settings) -> None:
+async def cmd_anime(message: Message, settings: Settings, access: AccessControl) -> None:
     """Показывает онгоинги с озвучкой из настроек (только вышедшие серии)."""
+    if not await _check_cooldown(message, access):
+        return
+    if message.from_user is not None:
+        # Пауза начинается сразу при запуске парсинга, а не после ответа.
+        access.mark_command(message.from_user.id)
+
     dubbing_name = texts.dubbing_title(settings.default_dubbing)
     status_message = await message.answer(texts.STATUS_SEARCH.format(dubbing=dubbing_name))
 
@@ -43,8 +65,13 @@ async def cmd_anime(message: Message, settings: Settings) -> None:
 
 @router.message(Command("excel"))
 @router.message(F.text == keyboards.BTN_EXCEL)
-async def cmd_excel(message: Message, settings: Settings) -> None:
+async def cmd_excel(message: Message, settings: Settings, access: AccessControl) -> None:
     """Обновляет общую Excel-таблицу (без дубликатов) и присылает её файлом."""
+    if not await _check_cooldown(message, access):
+        return
+    if message.from_user is not None:
+        access.mark_command(message.from_user.id)
+
     status_message = await message.answer(texts.STATUS_EXCEL)
 
     try:

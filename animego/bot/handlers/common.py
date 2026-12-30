@@ -22,3 +22,11 @@ async def cmd_start(message: Message, settings: Settings) -> None:
 @router.message(F.text == keyboards.BTN_HELP)
 async def cmd_help(message: Message) -> None:
     await message.answer(texts.HELP_TEXT, reply_markup=keyboards.main_menu())
+
+
+@router.message(Command("myid"))
+async def cmd_myid(message: Message) -> None:
+    """Показывает Telegram ID пользователя (нужен для ALLOWED_USER_IDS в .env)."""
+    if message.from_user is None:
+        return
+    await message.answer(f"🆔 Твой Telegram ID: <code>{message.from_user.id}</code>")

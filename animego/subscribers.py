@@ -59,13 +59,17 @@ class SubscriberStore:
             ).fetchone()
             return row is not None
 
-    def chat_ids(self) -> list[int]:
-        """Чаты всех подписчиков — кому отправлять уведомление."""
+    def subscribers(self) -> list[tuple[int, int]]:
+        """Пары (user_id, chat_id) всех подписчиков в порядке подписки."""
         with closing(self._connect()) as connection:
             rows = connection.execute(
-                "SELECT chat_id FROM subscribers ORDER BY subscribed_at, user_id"
+                "SELECT user_id, chat_id FROM subscribers ORDER BY subscribed_at, user_id"
             ).fetchall()
-            return [int(row["chat_id"]) for row in rows]
+            return [(int(row["user_id"]), int(row["chat_id"])) for row in rows]
+
+    def chat_ids(self) -> list[int]:
+        """Чаты всех подписчиков — кому отправлять уведомление."""
+        return [chat_id for _, chat_id in self.subscribers()]
 
     def remove_chat(self, chat_id: int) -> int:
         """Удаляет подписки для чата (например, если пользователь заблокировал бота)."""
