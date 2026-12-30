@@ -23,9 +23,33 @@ EXCEL_HEADERS = [
 ]
 
 
-def _normalize_url(url: str) -> str:
+def normalize_url(url: str) -> str:
     """Приводит ссылку к единому виду, чтобы сравнивать без ложных различий."""
     return url.strip().rstrip("/")
+
+
+def existing_urls(path: str | Path) -> set[str]:
+    """
+    Возвращает нормализованные ссылки (колонка G) из уже существующей таблицы.
+    Если файла ещё нет или он пуст — пустое множество.
+    """
+    path = Path(path)
+    if not (path.exists() and path.stat().st_size > 0):
+        return set()
+
+    from openpyxl import load_workbook
+
+    workbook = load_workbook(path, read_only=True)
+    try:
+        sheet = workbook["Аниме"] if "Аниме" in workbook.sheetnames else workbook.active
+        urls: set[str] = set()
+        for row in range(2, sheet.max_row + 1):
+            value = sheet.cell(row=row, column=7).value
+            if value:
+                urls.add(normalize_url(str(value)))
+        return urls
+    finally:
+        workbook.close()
 
 
 def download_thumbnail(session: requests.Session, url: str, max_size: tuple[int, int]):
@@ -133,7 +157,7 @@ def save_to_excel(session: requests.Session, anime_list: list[Anime], path: str 
         last_used_row = row
         url_value = sheet.cell(row=row, column=7).value
         if url_value:
-            url = _normalize_url(str(url_value))
+            url = normalize_url(str(url_value))
             existing_urls.add(url)
 
             # Чиним старые ссылки: раньше они вели на url#player, и некоторые
@@ -148,7 +172,7 @@ def save_to_excel(session: requests.Session, anime_list: list[Anime], path: str 
     new_anime: list[Anime] = []
     skipped = 0
     for anime in anime_list:
-        key = _normalize_url(anime.url)
+        key = normalize_url(anime.url)
         if key in existing_urls:
             skipped += 1
             continue

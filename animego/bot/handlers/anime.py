@@ -9,32 +9,14 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import FSInputFile, LinkPreviewOptions, Message
 
-from animego import excel, parser
+from animego import updater
 from animego.bot import keyboards, texts
 from animego.config import Settings
-from animego.models import Anime
 
 router = Router(name="anime")
 logger = logging.getLogger(__name__)
 
 NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
-
-
-# Синхронные функции ниже выполняются в отдельном потоке (asyncio.to_thread),
-# чтобы не блокировать event loop бота, пока идут запросы к animego.me.
-
-def _collect_anime(settings: Settings) -> list[Anime]:
-    session = parser.make_session()
-    return parser.find_anime(
-        session,
-        dubbings=(settings.default_dubbing,),
-        statuses=settings.statuses,
-    )
-
-
-def _export_to_excel(settings: Settings, anime_list: list[Anime]) -> tuple[int, int, bool]:
-    session = parser.make_session()
-    return excel.save_to_excel(session, anime_list, settings.excel_path)
 
 
 @router.message(Command("anime"))
@@ -45,7 +27,8 @@ async def cmd_anime(message: Message, settings: Settings) -> None:
     status_message = await message.answer(texts.STATUS_SEARCH.format(dubbing=dubbing_name))
 
     try:
-        anime_list = await asyncio.to_thread(_collect_anime, settings)
+        # Синхронный парсинг — в отдельном потоке, чтобы не блокировать event loop бота.
+        anime_list = await asyncio.to_thread(updater.collect_anime, settings)
     except Exception:
         logger.exception("Не удалось получить список аниме с animego.me")
         await status_message.edit_text(texts.ERROR_TEXT)
@@ -65,19 +48,21 @@ async def cmd_excel(message: Message, settings: Settings) -> None:
     status_message = await message.answer(texts.STATUS_EXCEL)
 
     try:
-        anime_list = await asyncio.to_thread(_collect_anime, settings)
-        added, skipped, created = await asyncio.to_thread(_export_to_excel, settings, anime_list)
+        result = await asyncio.to_thread(updater.update_table, settings)
     except Exception:
         logger.exception("Не удалось обновить Excel-таблицу")
         await status_message.edit_text(texts.ERROR_TEXT)
         return
 
-    if created:
-        caption = f"📊 Создана новая таблица: {len(anime_list)} аниме."
-    elif added:
-        caption = f"📊 Таблица обновлена: добавлено {added}, уже было в таблице {skipped}."
+    if result.created:
+        caption = f"📊 Создана новая таблица: {len(result.anime_list)} аниме."
+    elif result.added:
+        caption = (
+            f"📊 Таблица обновлена: добавлено {result.added}, "
+            f"уже было в таблице {result.skipped}."
+        )
     else:
-        caption = f"📊 Новых аниме нет: все {skipped} уже в таблице."
+        caption = f"📊 Новых аниме нет: все {result.skipped} уже в таблице."
 
     await status_message.delete()
     await message.answer_document(FSInputFile(settings.excel_path), caption=caption)
