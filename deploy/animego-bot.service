@@ -1,0 +1,32 @@
+# Пример unit-файла systemd для домашнего сервера (Linux).
+#
+# Установка:
+#   sudo cp deploy/animego-bot.service /etc/systemd/system/animego-bot.service
+#   sudo nano /etc/systemd/system/animego-bot.service   # поправь User и пути
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now animego-bot
+#
+# Полезные команды:
+#   systemctl status animego-bot
+#   journalctl -u animego-bot -f
+
+[Unit]
+Description=AnimeGO AniLiberty Telegram Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=animego
+Group=animego
+WorkingDirectory=/opt/animego_bot
+ExecStart=/opt/animego_bot/.venv/bin/python /opt/animego_bot/run_bot.py
+Restart=on-failure
+RestartSec=5
+
+# Токен бот сам читает из /opt/animego_bot/.env (файл с правами 600).
+# При желании секреты можно передать через EnvironmentFile:
+# EnvironmentFile=/opt/animego_bot/.env
+
+[Install]
+WantedBy=multi-user.target
