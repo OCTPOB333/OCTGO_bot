@@ -5,7 +5,9 @@ from __future__ import annotations
 import io
 import os
 import time
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -20,7 +22,25 @@ EXCEL_HEADERS = [
     "Вышедшая серия",
     "Дата выхода серии",
     "Ссылка",
+    "Дата добавления",
 ]
+
+# Формат даты/времени в колонке «Дата добавления» (нижний регистр — для QuickLook/Numbers).
+ADDED_AT_FORMAT = "dd.mm.yyyy hh:mm"
+
+
+def _now_in_timezone(timezone_name: str | None) -> datetime:
+    """
+    Текущие дата и время без часового пояса — для записи в Excel.
+    Если передан часовой пояс (например, «Europe/Moscow»), берём время в нём,
+    чтобы на сервере с другим системным поясом отметки совпадали с расписанием.
+    """
+    if timezone_name:
+        try:
+            return datetime.now(ZoneInfo(timezone_name)).replace(tzinfo=None)
+        except Exception:
+            pass
+    return datetime.now()
 
 
 def normalize_url(url: str) -> str:
@@ -78,7 +98,12 @@ def download_thumbnail(session: requests.Session, url: str, max_size: tuple[int,
         return None, None
 
 
-def save_to_excel(session: requests.Session, anime_list: list[Anime], path: str | Path) -> tuple[int, int, bool]:
+def save_to_excel(
+    session: requests.Session,
+    anime_list: list[Anime],
+    path: str | Path,
+    timezone_name: str | None = None,
+) -> tuple[int, int, bool]:
     """
     Записывает аниме в Excel-таблицу с обложками и ссылками.
 
@@ -86,6 +111,10 @@ def save_to_excel(session: requests.Session, anime_list: list[Anime], path: str 
     - Если файл уже есть — открывает его и ДОПИСЫВАЕТ в конец только те аниме,
       которых в таблице ещё нет. Дубликаты определяются по ссылке (колонка G),
       поэтому повторный запуск не создаёт копий строк.
+    - В последнюю колонку H («Дата добавления») пишется дата и время, когда
+      строка была добавлена в таблицу (по timezone_name или локальному времени).
+    - Старые таблицы без колонки H автоматически дополняются ею; уже
+      существующим строкам проставляется время последнего изменения файла.
 
     Возвращает (сколько добавлено, сколько пропущено как дубликаты, создан ли файл).
     """
@@ -138,18 +167,27 @@ def save_to_excel(session: requests.Session, anime_list: list[Anime], path: str 
         sheet.row_dimensions[1].height = 26
 
         # Ширина колонок (в символах Excel)
-        column_widths = {"A": 5, "B": 15, "C": 40, "D": 32, "E": 15, "F": 18, "G": 52}
+        column_widths = {
+            "A": 5, "B": 15, "C": 40, "D": 32, "E": 15, "F": 18, "G": 52, "H": 20,
+        }
         for column, width in column_widths.items():
             sheet.column_dimensions[column].width = width
 
     # --- 2. Смотрим, что уже есть в таблице: ссылки (колонка G) и последнюю строку
+    last_column = len(EXCEL_HEADERS)  # 8 — «Дата добавления»
+    timestamp_column = last_column
     existing_urls: set[str] = set()
     last_used_row = 1
     links_fixed = False
+    timestamps_filled = False
+    # Старым строкам без даты проставляем время последнего изменения файла:
+    # именно тогда эти строки и были записаны в таблицу.
+    backfill_time = datetime.fromtimestamp(path.stat().st_mtime) if not created else None
+
     for row in range(2, sheet.max_row + 1):
         row_has_data = any(
             sheet.cell(row=row, column=column).value not in (None, "")
-            for column in range(1, 8)
+            for column in range(1, last_column + 1)
         )
         if not row_has_data:
             continue
@@ -168,6 +206,16 @@ def save_to_excel(session: requests.Session, anime_list: list[Anime], path: str 
                 link_cell.hyperlink = url
                 links_fixed = True
 
+        # Таблица из старой версии (без колонки H) или строка без даты —
+        # дополняем колонку «Дата добавления».
+        timestamp_cell = sheet.cell(row=row, column=timestamp_column)
+        if timestamp_cell.value in (None, ""):
+            timestamp_cell.value = backfill_time or datetime.now()
+            timestamp_cell.number_format = ADDED_AT_FORMAT
+            timestamp_cell.alignment = center
+            timestamp_cell.border = border
+            timestamps_filled = True
+
     # --- 3. Оставляем только те аниме, которых в таблице ещё нет
     new_anime: list[Anime] = []
     skipped = 0
@@ -179,13 +227,14 @@ def save_to_excel(session: requests.Session, anime_list: list[Anime], path: str 
         existing_urls.add(key)  # защита от дублей и внутри самого списка
         new_anime.append(anime)
 
-    if not new_anime and not created and not links_fixed:
+    if not new_anime and not created and not links_fixed and not timestamps_filled:
         # Всё уже есть — файл даже не пересохраняем.
         return 0, skipped, created
 
     # --- 4. Дописываем новые строки в конец таблицы
     cover_size = (95, 135)  # размер обложки в пикселях внутри ячейки
     next_row = last_used_row + 1
+    added_at = _now_in_timezone(timezone_name)  # время, когда строка попала в таблицу
 
     for anime in new_anime:
         episode = anime.released_episode
@@ -210,6 +259,12 @@ def save_to_excel(session: requests.Session, anime_list: list[Anime], path: str 
         link_cell.hyperlink = anime.url
         link_cell.font = Font(color="0563C1", underline="single")
 
+        # Дата и время, когда эта строка была добавлена в таблицу.
+        # Храним как настоящую дату Excel — по колонке H можно фильтровать,
+        # сортировать и группировать по дням.
+        added_cell = sheet.cell(row=row, column=timestamp_column, value=added_at)
+        added_cell.number_format = ADDED_AT_FORMAT
+
         # Обложка
         row_height = 22
         if anime.poster:
@@ -227,10 +282,10 @@ def save_to_excel(session: requests.Session, anime_list: list[Anime], path: str 
 
         sheet.row_dimensions[row].height = row_height
 
-        for column in range(1, 8):
+        for column in range(1, last_column + 1):
             cell = sheet.cell(row=row, column=column)
             cell.border = border
-            if column in (1, 2, 5, 6):
+            if column in (1, 2, 5, 6, 8):
                 cell.alignment = center
             else:
                 cell.alignment = left
@@ -239,7 +294,7 @@ def save_to_excel(session: requests.Session, anime_list: list[Anime], path: str 
 
     # Закрепляем шапку и включаем фильтры по столбцам.
     sheet.freeze_panes = "A2"
-    sheet.auto_filter.ref = f"A1:G{max(next_row - 1, 2)}"
+    sheet.auto_filter.ref = f"A1:H{max(next_row - 1, 2)}"
 
     workbook.save(path)
     return len(new_anime), skipped, created

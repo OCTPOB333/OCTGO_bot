@@ -46,7 +46,9 @@ def update_table(settings: Settings) -> UpdateResult:
     ]
 
     session = parser.make_session()
-    added, skipped, created = excel.save_to_excel(session, anime_list, settings.excel_path)
+    added, skipped, created = excel.save_to_excel(
+        session, anime_list, settings.excel_path, timezone_name=settings.timezone
+    )
 
     return UpdateResult(
         anime_list=anime_list,
