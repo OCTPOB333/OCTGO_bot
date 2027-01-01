@@ -12,12 +12,16 @@ python_animeGO_parser_for_AniLiberty/
 ├── run_bot.py                  # запуск Telegram-бота
 ├── parser_animeGO.py           # запуск консольного парсера (тонкая обёртка)
 ├── requirements.txt            # зависимости
+├── Dockerfile                  # образ бота для Docker (универсальный)
+├── docker-compose.yml          # запуск в Docker: тома, авторестарт, ротация логов
+├── .dockerignore
 ├── .env                        # СЕКРЕТЫ и настройки (в .gitignore, права 600)
 ├── .env.example                # шаблон настроек без секретов
 ├── .gitignore
 ├── deploy/
 │   └── animego-bot.service     # пример systemd-сервиса для домашнего сервера
 ├── anime_aniliberty.xlsx       # общая Excel-таблица (создаётся/дополняется сама)
+├── excel/                      # таблица при запуске в Docker (том, в .gitignore)
 ├── data/                       # данные бота: subscribers.db (подписчики, пользователи) — в .gitignore
 └── animego/                    # пакет с кодом
     ├── config.py               # настройки из окружения/.env (Settings, load_settings)
@@ -195,6 +199,93 @@ Cooldown считается отдельно для каждого пользо�
 параллельно (общей блокировки «только один парсинг за раз» нет). Поэтому при
 публичном режиме имеет смысл ставить `MAX_USERS` и не ставить
 `COMMAND_COOLDOWN_SECONDS=0`.
+
+## Docker и Umbrel OS
+
+Docker-упаковка универсальная: одинаково работает на Umbrel OS, любом Linux-сервере
+или VPS с Docker. Локально на Mac Docker не обязателен — разработка и тесты идут
+как раньше через `venv`; Docker нужен только для запуска на сервере.
+
+Что делает Docker-вариант:
+
+- образ на `python:3.12-slim` с зависимостями из `requirements.txt`, запуск от
+  непривилегированного пользователя `animego` (UID 1000);
+- `.env` в образ **не попадает** (исключён в `.dockerignore`) — передаётся в
+  контейнер через `env_file` из `docker-compose.yml`;
+- `restart: unless-stopped` — бот сам поднимается после перезагрузки Umbrel;
+- тома `./data` (SQLite: подписчики и пользователи) и `./excel` (Excel-таблица)
+  лежат на хосте и переживают пересборку образа и обновления кода;
+- путь к таблице в контейнере задаётся `EXCEL_DIR=/app/excel` (в `.env` его
+  можно не трогать — `docker-compose.yml` подставляет значение сам);
+- ротация логов Docker: файл до 5 МБ, хранится 3 файла (`docker compose logs`
+  показывает те же сообщения).
+
+### Запуск на Umbrel OS (по SSH)
+
+Umbrel OS уже использует Docker, поэтому ставить ничего не нужно. Подключись
+к мини-ПК по SSH (пользователь `umbrel`, пароль — тот, что используешь для
+Umbrel) и выполни:
+
+```bash
+git clone https://github.com/OCTPOB333/OCTGO_bot.git animego_bot
+cd animego_bot
+
+cp .env.example .env
+nano .env                 # впиши BOT_TOKEN, ALLOWED_USER_IDS, при необходимости DAILY_UPDATE_ENABLED=true и TIMEZONE
+chmod 600 .env
+
+mkdir -p data excel       # постоянные тома на хосте
+docker compose up -d --build
+docker compose logs -f    # смотреть логи (Ctrl+C — выйти из просмотра, бот продолжит работать)
+```
+
+Что проверить в `.env` перед первым запуском:
+
+- `BOT_TOKEN=` токен от @BotFather;
+- `ALLOWED_USER_IDS=` твой Telegram ID (узнать: `/myid` у бота или @userinfobot) —
+  чтобы ботом пользовался только ты;
+- `DAILY_UPDATE_ENABLED=true` — если нужен ежедневный парсинг по расписанию;
+- `TIMEZONE=Europe/Moscow` — по нему считаются расписание и дата добавления в Excel;
+- `EXCEL_DIR` оставь пустым: в Docker его задаёт `docker-compose.yml`.
+
+Права на тома: контейнер пишет от UID 1000. У пользователя `umbrel` обычно
+UID 1000, и созданные им папки `data/` и `excel/` подходят. Если в логах
+появится ошибка доступа к файлам — выполни `sudo chown -R 1000:1000 data excel`
+и перезапусти `docker compose up -d`.
+
+### Управление и обновление
+
+```bash
+docker compose ps                  # статус контейнера
+docker compose logs -f --tail=100  # последние 100 строк и дальше в реальном времени
+docker compose restart             # перезапустить
+docker compose down                # остановить и удалить контейнер (данные в ./data и ./excel остаются)
+docker compose up -d --build       # собрать образ заново и запустить (после изменений кода)
+```
+
+Обновление кода с GitHub:
+
+```bash
+cd animego_bot
+git pull
+docker compose up -d --build
+```
+
+Локальные `.env`, `data/` и `excel/` при этом не затрагиваются.
+
+### Где лежат данные и как сделать бэкап
+
+- `excel/anime_aniliberty.xlsx` — Excel-таблица (создаётся при первом парсинге;
+  если хочешь перенести таблицу с Mac — скопируй её в `excel/anime_aniliberty.xlsx`
+  до первого запуска);
+- `data/subscribers.db` — SQLite: подписчики на уведомления и известные пользователи;
+- `.env` — токен и настройки (не в git, права `600`).
+
+Бэкап: скопировать `data/subscribers.db`, `excel/anime_aniliberty.xlsx` и `.env`.
+
+Проверить, что контейнер собрался и работает, можно по логам: при старте бот
+пишет озвучку, режим доступа, расписание и «Бот запущен», а в Telegram
+отвечает на `/start` и `/myid`.
 
 ## Домашний сервер (systemd)
 

@@ -1,0 +1,34 @@
+# Запуск бота в Docker: docker compose up -d --build
+# Логи: docker compose logs -f
+# Обновление после git pull: docker compose up -d --build
+#
+# .env лежит рядом с docker-compose.yml (права 600, в git не попадает).
+# Compose передаёт его переменные в контейнер через env_file и сам берёт из него
+# TIMEZONE для подстановки в TZ ниже.
+
+services:
+  bot:
+    build: .
+    image: octgo-bot:latest
+    container_name: octgo-bot
+    restart: unless-stopped
+
+    env_file:
+      - .env
+
+    environment:
+      # Постоянный том для Excel-таблицы (папка ./excel на хосте).
+      EXCEL_DIR: /app/excel
+      # Время в логах контейнера — по тому же поясу, что и расписание.
+      TZ: ${TIMEZONE:-Europe/Moscow}
+
+    volumes:
+      # SQLite (подписчики, пользователи) и Excel-таблица переживают пересборку образа.
+      - ./data:/app/data
+      - ./excel:/app/excel
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"

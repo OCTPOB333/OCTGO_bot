@@ -126,6 +126,21 @@ class Settings:
         return self.data_dir / "subscribers.db"
 
 
+def _parse_excel_dir() -> Path:
+    """
+    Папка для Excel-таблицы: переменная EXCEL_DIR (пусто — рядом с кодом).
+    Относительный путь считается от корня проекта.
+    Нужна, чтобы в Docker/на сервере таблица лежала в постоянном томе (например, /app/excel).
+    """
+    raw = os.getenv("EXCEL_DIR", "").strip()
+    if not raw:
+        return BASE_DIR
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = (BASE_DIR / path).resolve()
+    return path
+
+
 def load_settings() -> Settings:
     """Читает настройки из окружения / .env и проверяет их."""
     token = os.getenv("BOT_TOKEN", "").strip()
@@ -158,11 +173,13 @@ def load_settings() -> Settings:
             "Примеры: Europe/Moscow, Europe/Kaliningrad, Asia/Yekaterinburg."
         ) from error
 
+    excel_dir = _parse_excel_dir()
+
     return Settings(
         bot_token=token,
         default_dubbing=dubbing,
         statuses=statuses,
-        excel_path=BASE_DIR / f"anime_{dubbing}.xlsx",
+        excel_path=excel_dir / f"anime_{dubbing}.xlsx",
         daily_update_enabled=daily_enabled,
         daily_update_time=daily_time,
         timezone=timezone,
